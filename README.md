@@ -219,6 +219,29 @@ rex-pack prune --older-than 30d                       # delete them (open panes 
 `wait` exits **0** when everything is done, **10** if a worker needs you, **11** if one failed, and
 **124** if one is still working (just `wait` again).
 
+## ⬆️ Keeping the pack up to date
+
+`rex-pack update` updates the agent CLIs (`claude`, `codex`, `agy`, `pi`, `grok`, `muse`) and Rex
+Server on this machine and on every Rex host it can reach. Each one is updated the way it was
+installed (its own updater, mise, npm, Homebrew, or the official Rex release archive). It shows
+the plan and asks before changing anything.
+
+```sh
+rex-pack update                          # every reachable host; shows the plan, then asks
+rex-pack update --local                  # this machine only
+rex-pack update --hosts afk,mini         # only these hosts
+rex-pack update --only claude,codex      # only these targets (rex-server is a target too)
+rex-pack update --dry-run                # the plan and exact commands; changes nothing
+rex-pack update --yes                    # no prompts
+rex-pack update --dry-run --json         # for agents: the plan as JSON
+rex-pack update --yes --json             # for agents: the report as JSON
+```
+
+It never uses `sudo`, never installs a CLI that isn't there, and skips anything a worker or
+rex-pack job is using (pass `--force` to update agent CLIs even if they appear in use). A Rex Server with active sessions is restarted only after you confirm;
+with `--yes` it is skipped unless you also pass `--force-rex-restart`. Exit codes: **0** ok,
+**1** something failed or a host was unreachable, **2** bad flags.
+
 ## Credits
 
 rex-pack's orchestration model borrows from [T3 Code](https://github.com/pingdotgg/t3code), and its

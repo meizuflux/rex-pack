@@ -20,6 +20,13 @@ import { grokAcp, listWorkers, resolveWorker, type RetryOverrides } from "./work
 import { listPlaybooks, playbooksDir, removePlaybook } from "./playbooks.ts";
 import { Store, type Job } from "./store.ts";
 import { MAX_USAGE_TIMEOUT_MS, MIN_USAGE_TIMEOUT_MS, UsageSelectionError, chartOptions, renderUsageChart, usage } from "./usage/index.ts";
+import {
+  DEFAULT_TARGET_TIMEOUT_MS, createLiveDisplay, executeUpdates, parseHostsFilter, parseOnlyFilter, planUpdates, renderPlan,
+  resolveConfiguredTargets, resolveRenderOptions, toPublicUpdatePlan, toPublicUpdateReport, UpdateError,
+  type ExecutedUpdateReport, type LiveDisplay, type RexRestartConfirmRequest, type UpdatePlan,
+} from "./update/index.ts";
+import { planOrReportFailed } from "./update/runner.ts";
+import { redactHostText, redactSecrets } from "./update/types.ts";
 
 const USAGE = `rex-pack: delegate bounded tasks to other coding agents (Claude Code, Codex, agy, ...) in Rex panes.
 
@@ -60,6 +67,18 @@ const USAGE = `rex-pack: delegate bounded tasks to other coding agents (Claude C
   rex-pack usage [WORKER...] [--json] [--no-color] [--ascii] [--timeout 20s]
                                              How much each worker has left (5-hour, weekly, per model).
                                              Reads only what each CLI reports; never starts a turn.
+  rex-pack update [--local | --hosts LIST] [--only LIST] [--dry-run] [--yes] [--force] [--force-rex-restart]
+                  [--json] [--no-color] [--ascii] [--timeout 180s]
+                                             Update the agent CLIs (claude, codex, agy, pi, grok, muse) and
+                                             Rex Server on this Mac and every reachable Rex host. Shows the
+                                             plan and asks first. --local: this machine only. --hosts and
+                                             --only take comma-separated names. --dry-run: show the plan
+                                             and commands, change nothing. --yes: no prompts; a Rex Server
+                                             with active sessions is skipped unless --force-rex-restart.
+                                             --force: update agent CLIs even if they appear in use.
+                                             --json needs --yes or --dry-run. Never uses sudo and never
+                                             installs a missing CLI. Exit 0 ok, 1 any failure or
+                                             unreachable host, 2 bad flags. Does not need REX_BLOCK.
   rex-pack config                            Show the config file and its path
   rex-pack config set WORKER.FIELD VALUE     Save a setting, e.g. claude.model claude-opus-5-5
                                              (retry.FIELD sets the default for every worker)
@@ -143,15 +162,42 @@ const launchOpts = {
   "retry-after-interruption": { type: "boolean" },
 } as const;
 
+export interface PromptOptions {
+  /** Plain output mode (--no-color, --ascii, NO_COLOR, TERM=dumb, or a pipe): no cursor control. */
+  plain: boolean;
+  /** Ctrl-C at the prompt: cancel the whole run (exit 130), never "declined". */
+  onInterrupt: () => void;
+}
+
+/** Injectable pieces of `rex-pack update`, for tests. */
+export interface UpdateCliDeps {
+  planUpdates?: typeof planUpdates;
+  executeUpdates?: typeof executeUpdates;
+  /**
+   * Ask one question and return the answer. Default: readline on stdin, prompt on stderr. `onInterrupt`
+   * must be called for Ctrl-C at the prompt; `plain` asks for line I/O with no terminal escapes.
+   */
+  prompt?: (question: string, signal: AbortSignal, opts?: PromptOptions) => Promise<string>;
+  /** Whether stdin is interactive. Default: process.stdin.isTTY. */
+  stdinIsTTY?: boolean;
+  /** Forwarded to the live display. */
+  now?: () => number;
+}
+
 interface CliDeps {
   ctx?: () => Ctx;
-  stdout?: Pick<NodeJS.WriteStream, "write"> & { isTTY?: boolean; columns?: number };
+  stdout?: Pick<NodeJS.WriteStream, "write"> & {
+    isTTY?: boolean; columns?: number; rows?: number;
+    on?: (event: "resize", listener: () => void) => unknown;
+    off?: (event: "resize", listener: () => void) => unknown;
+  };
   usage?: typeof usage;
   env?: NodeJS.ProcessEnv;
   stderr?: Pick<NodeJS.WriteStream, "write">;
   loadConfig?: typeof loadConfig;
   playbooksDir?: string;
   cwd?: string;
+  update?: UpdateCliDeps;
 }
 
 function sdkInstalled(): boolean {
@@ -295,6 +341,9 @@ async function dispatch(
         process.off("SIGTERM", onSigterm);
       }
     }
+
+    case "update":
+      return await runUpdate(rest, stdout, stderr, readConfig, deps);
 
     case "config": {
       const [sub, key, ...value] = rest;
@@ -562,6 +611,200 @@ async function dispatch(
     default:
       stderr.write(`rex-pack: unknown command ${cmd}\n\n${USAGE}\n`);
       return 2;
+  }
+}
+
+const MIN_UPDATE_TIMEOUT_MS = 5_000;
+const MAX_UPDATE_TIMEOUT_MS = 30 * 60_000;
+
+async function defaultPrompt(question: string, signal: AbortSignal, opts?: PromptOptions): Promise<string> {
+  const { createInterface } = await import("node:readline/promises");
+  // In plain mode readline must not drive the terminal: no raw mode, no cursor or line-clearing escapes.
+  // Ctrl-C then reaches the process as SIGINT, which the CLI's own handler turns into an abort.
+  const plain = opts?.plain ?? false;
+  const rl = createInterface({ input: process.stdin, output: process.stderr, terminal: !plain && Boolean(process.stdin.isTTY) });
+  // In terminal mode readline reads Ctrl-C itself and emits SIGINT on the interface.
+  rl.on("SIGINT", () => opts?.onInterrupt());
+  try {
+    return await rl.question(question, { signal });
+  } finally {
+    rl.close();
+  }
+}
+
+/** Terminal-safe, credential-free text for errors and prompts. Endpoint-shaped words lose credentials and queries. */
+function safeText(text: string): string {
+  const words = text.replace(/[^\s"'`]+/g, (word) => (/:\/\/|^[^\s/@]+@[^\s/@]|[?#][^\s?#]/.test(word) ? redactHostText(word) : word));
+  return redactSecrets(words).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "?");
+}
+
+/** `rex-pack update`: plan, confirm, run, and report. Works with or without REX_BLOCK. */
+async function runUpdate(
+  rest: string[], stdout: NonNullable<CliDeps["stdout"]>, stderr: NonNullable<CliDeps["stderr"]>,
+  readConfig: typeof loadConfig, deps: CliDeps,
+): Promise<number> {
+  const fail = (message: string, code = 2): number => {
+    stderr.write(`rex-pack: update: ${safeText(message)}\n`);
+    return code;
+  };
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: rest, allowPositionals: false, strict: true,
+      options: {
+        local: { type: "boolean" },
+        hosts: { type: "string", multiple: true },
+        only: { type: "string", multiple: true },
+        "dry-run": { type: "boolean" },
+        yes: { type: "boolean", short: "y" },
+        force: { type: "boolean" },
+        "force-rex-restart": { type: "boolean" },
+        json: { type: "boolean" },
+        "no-color": { type: "boolean" },
+        ascii: { type: "boolean" },
+        timeout: { type: "string" },
+      },
+    }));
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "invalid arguments");
+  }
+  const dryRun = values["dry-run"] === true;
+  const yes = values.yes === true;
+  const force = values.force === true;
+  const forceRexRestart = values["force-rex-restart"] === true;
+  const json = values.json === true;
+  if (values.local && values.hosts !== undefined) return fail("--local and --hosts can't be used together");
+  if (forceRexRestart && !yes) return fail("--force-rex-restart requires --yes");
+  if (json && !yes && !dryRun) return fail("--json requires --yes or --dry-run");
+
+  let timeoutMs = DEFAULT_TARGET_TIMEOUT_MS;
+  if (values.timeout !== undefined) {
+    try {
+      timeoutMs = durationMs(values.timeout);
+    } catch {
+      timeoutMs = Number.NaN;
+    }
+    if (!Number.isFinite(timeoutMs) || timeoutMs < MIN_UPDATE_TIMEOUT_MS || timeoutMs > MAX_UPDATE_TIMEOUT_MS) {
+      return fail("--timeout must be between 5s and 30m");
+    }
+  }
+
+  let config;
+  try {
+    config = readConfig();
+  } catch {
+    return fail("invalid rex-pack config");
+  }
+  try {
+    if (values.hosts !== undefined) parseHostsFilter(values.hosts);
+    if (values.only !== undefined) {
+      if (values.only.every((v) => v.trim() === "")) throw new UpdateError("--only needs at least one target name", 2);
+      parseOnlyFilter(values.only, resolveConfiguredTargets(config));
+    }
+  } catch (error) {
+    if (error instanceof UpdateError) return fail(error.message, error.exitCode);
+    throw error;
+  }
+
+  const u = deps.update ?? {};
+  const stdinIsTTY = u.stdinIsTTY ?? Boolean(process.stdin.isTTY);
+  if (!stdinIsTTY && !yes && !dryRun) return fail("non-interactive mode requires --yes or --dry-run");
+
+  const plan$ = u.planUpdates ?? planUpdates;
+  const execute$ = u.executeUpdates ?? executeUpdates;
+  const prompt = u.prompt ?? defaultPrompt;
+  const env = deps.env ?? process.env;
+
+  const controller = new AbortController();
+  const onSigint = () => controller.abort("SIGINT");
+  const onSigterm = () => controller.abort("SIGTERM");
+  process.on("SIGINT", onSigint);
+  process.on("SIGTERM", onSigterm);
+  const abortCode = (): number => (controller.signal.reason === "SIGTERM" ? 143 : 130);
+
+  const planOpts = {
+    ...(values.local ? { localOnly: true } : {}),
+    ...(values.hosts !== undefined ? { hosts: values.hosts } : {}),
+    ...(values.only !== undefined ? { only: values.only } : {}),
+    ...(force ? { force: true } : {}),
+    timeoutMs, dryRun, signal: controller.signal,
+  };
+  const runnerDeps = { config };
+  let display: LiveDisplay | null = null;
+  try {
+    if (json) {
+      const plan = await plan$(planOpts, runnerDeps);
+      if (controller.signal.aborted) return abortCode();
+      if (dryRun) {
+        stdout.write(JSON.stringify(toPublicUpdatePlan(plan), null, 2) + "\n");
+        return planOrReportFailed(plan) ? 1 : 0;
+      }
+      const report = await execute$(plan, { yes: true, ...(force ? { force: true } : {}), forceRexRestart, timeoutMs, signal: controller.signal }, runnerDeps);
+      stdout.write(JSON.stringify(toPublicUpdateReport(report), null, 2) + "\n");
+      return report.exitCode;
+    }
+
+    const renderOpts = resolveRenderOptions({ noColor: values["no-color"], ascii: values.ascii, stdout, env });
+    const liveDisplay = createLiveDisplay(stdout, renderOpts, u.now ? { now: u.now } : {});
+    display = liveDisplay;
+    const plan = await plan$({ ...planOpts, onEvent: (e) => liveDisplay.onEvent(e) }, runnerDeps);
+    if (controller.signal.aborted) return abortCode();
+    liveDisplay.pause();
+    if (dryRun) {
+      liveDisplay.stop();
+      stdout.write(renderPlan(plan, { ...renderOpts, showCommands: true }) + "\n");
+      return planOrReportFailed(plan) ? 1 : 0;
+    }
+    liveDisplay.print(renderPlan(plan, renderOpts) + "\n\n");
+
+    const promptOpts: PromptOptions = {
+      plain: !renderOpts.color || !renderOpts.utf8,
+      onInterrupt: () => controller.abort("SIGINT"),
+    };
+    const ask = async (question: string): Promise<boolean> => {
+      try {
+        return /^y(es)?$/i.test((await prompt(question, controller.signal, promptOpts)).trim());
+      } catch {
+        // Closed input is a "no"; an interrupt is reported by the abort check after the run.
+        return false;
+      }
+    };
+    let declined = false;
+    const confirmPlan = async (): Promise<boolean> => {
+      const ok = await ask("Proceed with updates? [y/N] ");
+      if (ok) liveDisplay.resume();
+      else declined = true;
+      return ok;
+    };
+    const confirmRexRestart = async (req: RexRestartConfirmRequest): Promise<boolean> => {
+      liveDisplay.pause();
+      const count = req.activeSessions === null || req.sessionStateUnknown ? "unknown" : String(req.activeSessions);
+      const ok = await ask(`Rex Server on ${safeText(redactHostText(req.hostLabel))} has ${count} active session(s). Restart Rex Server anyway? [y/N] `);
+      liveDisplay.resume();
+      return ok;
+    };
+    if (yes) liveDisplay.resume();
+    const report: ExecutedUpdateReport = await execute$(plan, {
+      yes, ...(force ? { force: true } : {}), forceRexRestart, timeoutMs, signal: controller.signal, onEvent: (e) => liveDisplay.onEvent(e),
+    }, { ...runnerDeps, confirmPlan, confirmRexRestart });
+    if (declined) {
+      liveDisplay.stop();
+      // Ctrl-C at the prompt cancels the run; it is not a "no".
+      if (controller.signal.aborted) return abortCode();
+      stdout.write("No changes made.\n");
+      return report.exitCode;
+    }
+    liveDisplay.finish(report);
+    return report.exitCode;
+  } catch (error) {
+    display?.stop();
+    if (controller.signal.aborted) return abortCode();
+    if (error instanceof UpdateError) return fail(error.message, error.exitCode);
+    return fail(error instanceof Error ? error.message : String(error), 1);
+  } finally {
+    display?.stop();
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
   }
 }
 

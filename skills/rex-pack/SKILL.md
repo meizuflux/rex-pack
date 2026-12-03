@@ -351,3 +351,21 @@ prints that the state is large, mention it to the user; don't prune on your own.
 Job files live in `~/.local/state/rex-pack/jobs/<id>/` (`brief.md`, `result.md`, `screen.txt`,
 `launch.log`); metadata is in `jobs.sqlite` beside them. Settings are in
 `~/.config/rex-pack/config.json` (`$RP config` shows it). Playbooks are in `~/.config/rex-pack/playbooks/`.
+
+## Update the agent CLIs
+
+When the user asks to update the agent CLIs or Rex Server (here or across their Rex hosts), use
+`$RP update`. It works without `REX_BLOCK`. It updates `claude`, `codex`, `agy`, `pi`, `grok`,
+`muse`, and Rex Server through each one's own install method, never uses `sudo`, never installs a
+missing CLI, and skips anything a running worker or rex-pack job is using.
+
+1. Run `$RP update --dry-run --json` (add `--local` for this machine only, `--hosts a,b`, or
+   `--only claude,codex`). Show the user what is planned and what is skipped and why.
+2. After the user says OK, run `$RP update --yes --json` with the same filters. Report each
+   target's `status` (`updated`, `already_latest`, `skipped`, `restart_pending`, `failed`) and the
+   `logPath` of any failure.
+
+Without `--force-rex-restart`, `--yes` skips a Rex Server that has active sessions (restarting it
+would end them). Pass `--force` to override `in_use` skips on agent CLIs, or `--force-rex-restart`
+for busy Rex Servers, only when the user asks explicitly. Exit codes: 0 ok, 1 a target failed or a
+selected host was unreachable, 2 bad flags or names.
