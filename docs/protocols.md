@@ -15,6 +15,7 @@ when it has neither.**
 | `codex` | Codex app-server (JSON-RPC) | `codex app-server` |
 | `muse` | MSP, muse's own protocol | `muse serve` |
 | `grok` | ACP | `grok agent stdio` |
+| `opencode` | ACP | `opencode acp` |
 | `agy` | Pane (the app, driven through Rex) | `agy` |
 | `pi` | Pane, with a Rex status extension | `pi` |
 
@@ -40,6 +41,17 @@ grok's model and reasoning effort from the options grok lists, and gets typed fa
 report back. One catch: in this mode, grok 1.0.92 runs commands and writes files without asking,
 even in its own ask-first mode. So rex-pack refuses `approvals: ask` for grok.
 
+**OpenCode uses ACP too**, through `opencode acp`, and only that way: it has no pane mode. rex-pack
+sets the provider-qualified model first, then reads the refreshed options and sets effort, so it
+never sends an effort the selected model doesn't advertise. An unknown model or effort fails as
+`model_unavailable` before any prompt. It never maps approvals onto OpenCode's `build`/`plan`
+session mode. OpenCode's own permission rules decide when to ask, and they are broad by default;
+rex-pack refuses `approvals: ask` rather than promise a gate OpenCode does not enforce. Use
+OpenCode only for work you would run yourself. ACP `authenticate` does not prove provider
+credentials, so `workers --check` reports OpenCode's sign-in as `unverified`. OpenCode has no
+folder-trust prompt, but project config that loads plugins and `.opencode` plugin/tool folders run
+code, so they need `--trust-hooks`.
+
 agy also has an ACP mode (`agy acp`). rex-pack still drives agy through its app for now. The ACP
 client is generic, so moving agy over later is mostly configuration.
 
@@ -58,7 +70,8 @@ MSP is muse's native protocol, the way app-server is Codex's. It covers everythi
 - `turn/start`, `turn/completed`, `turn/interrupt`, and approval requests with the real command;
 - `turn/steer`, which can add input to a running turn (rex-pack doesn't use this yet).
 
-So muse uses MSP. ACP stays for agents like grok that only offer ACP.
+So muse uses MSP. ACP stays for agents such as grok and OpenCode that expose it as their
+programmable mode.
 
 ## Claude and Codex
 

@@ -5,7 +5,7 @@
 # rex-pack 🦖
 
 **Orchestrate subagents, in Rex.** From the coding agent you're already talking to in
-[Rex](https://www.superlogical.com/rex), delegate to other agents in their own harnesses including **Claude Code**, **Codex**, **Google Neon**, **Grok**, **Muse**, and more. Each worker gets its own Rex pane and runs in parallel on its own existing sign-in. Their results are folded into the main conversation automatically. All with the Rex setup, agent harnesses, and subscriptions you already use.
+[Rex](https://www.superlogical.com/rex), delegate to other agents in their own harnesses including **Claude Code**, **Codex**, **Google Neon**, **Grok**, **OpenCode**, **Muse**, and more. Each worker gets its own Rex pane and runs in parallel on its own existing sign-in. Their results are folded into the main conversation automatically. All with the Rex setup, agent harnesses, and subscriptions you already use.
 
 <p align="center">
   <img src="docs/pack.gif" alt="Your agent launches Claude, Codex, and Muse workers in panes beside it. Each reports its status to Rex, and their reports come back to your agent." width="100%">
@@ -26,7 +26,7 @@ Set up rex-pack (https://github.com/boundsj/rex-pack) for me.
    - macOS, and you are running inside a Rex pane: `rex whoami --json` works and REX_BLOCK is set
    - Node 26 or newer (`node --version`) and `jq`
    - At least one worker CLI installed and signed in:
-     `claude auth status`, `codex login status`, `agy models`, `grok`, or `muse usage`
+     `claude auth status`, `codex login status`, `agy models`, `grok`, `opencode auth list`, or `muse usage`
 2. Clone the repo to ~/Developer/rex-pack (or wherever I keep code), then run
    `npm install && npm run build && npm test && npm link`. `npm link` installs into the Node version
    that is active at the time, so run it again after switching Node versions.
@@ -58,8 +58,17 @@ them kept apart? Add "each in its own worktree" to your request.
 | `codex` | Codex | Codex app-server |
 | `muse` | Muse | MSP, muse's own protocol |
 | `grok` | Grok Build | ACP |
+| `opencode` | OpenCode | ACP (`opencode acp`) |
 | `agy` (or `neon`) | Antigravity: Google Neon and other Gemini models | its app, in a pane |
 | `pi` | Pi, with any model it's set up for, local ones included | its app, in a pane |
+
+**OpenCode** runs structured-only through `opencode acp`. Pick one of its `provider/model` IDs
+with `-m`; effort follows the model. Its own permission rules apply and `--approvals ask` is
+refused, so use it only for work you'd run yourself. Project plugins need `--trust-hooks`, and
+`workers --check` reports its sign-in as unverified rather than claiming a credential it has not
+proven. It has no usage/quota reading and no automatic resume after an interruption; such a job is
+held for inspection. A live run on OpenCode 2.4.3 with `-m opencode/deepseek-v4.1-flash-free -e
+low` returned `done` with its fresh report.
 
 **Models are yours.** Each worker runs on whatever model its CLI is already set up to use. Want
 something else? Just say so: "use Opus for this one" for a single job, or "make Neon high my
@@ -124,15 +133,16 @@ errors, and "turn finished" all arrive as data. The pane still shows a live tran
 watch.
 
 <p align="center">
-  <img src="docs/transports.gif" alt="A rex-pack host in the worker pane talks to Claude through the Agent SDK, Codex through app-server, Muse through MSP, and Grok through ACP. Agents without a structured mode, agy and Pi, are driven through their app in a pane." width="100%">
+  <img src="docs/transports.gif" alt="A rex-pack host in the worker pane talks to Claude through the Agent SDK, Codex through app-server, Muse through MSP, and Grok and OpenCode through ACP. Agents without a structured mode, agy and Pi, are driven through their app in a pane." width="100%">
 </p>
 
 - **Claude, Codex, and Muse** have their own protocols, and rex-pack uses them: the Claude Agent
   SDK, Codex app-server, and MSP.
-- **Grok** offers only [ACP](https://agentclientprotocol.com), the Agent Client Protocol: an open
-  standard for tools to drive coding agents. One ACP client in rex-pack works for any agent that
-  speaks it, but ACP covers only what agents have in common. That's why Muse, which offers both,
-  uses its own MSP: through ACP, Muse's reasoning effort can't be set.
+- **Grok and OpenCode** use [ACP](https://agentclientprotocol.com), the Agent Client Protocol: an
+  open standard for tools to drive coding agents. One ACP client in rex-pack works for any agent
+  that speaks it, but ACP covers only what agents have in common. That's why Muse, which offers
+  both, uses its own MSP: through ACP, Muse's reasoning effort can't be set. OpenCode is driven
+  only through ACP (`opencode acp`); rex-pack has no OpenCode pane mode.
 - **agy and Pi** don't have a mode rex-pack uses yet, so rex-pack types into their app in a pane
   and follows their Rex status.
 
@@ -151,8 +161,9 @@ More detail: [how it works](docs/how-it-works.md) and
   the worker's pane: type `y` or `n`. rex-pack never grants "always allow".
 - **Want to approve everything yourself?** `rex-pack config set WORKER.approvals ask`, or
   `--approvals ask` for one job.
-- **Some agents never ask.** Grok and Pi act with your full user permissions, so give them only
-  work you'd run yourself. rex-pack refuses `approvals: ask` for them rather than pretend.
+- **Some agents can't take ask-first.** Grok and Pi act with your full user permissions, and
+  OpenCode follows its own broad permission rules. Give them only work you'd run yourself;
+  rex-pack refuses `approvals: ask` for all three rather than pretend.
 - **Workers share your checkout, politely.** Each brief tells the worker other agents may be in
   the same folder, to change only its task's files, and to leave git alone. Your agent reviews and
   integrates. Ask for worktrees when tasks overlap.
@@ -198,6 +209,7 @@ rex-pack wait "$A" "$B"                               # parallel wait
 rex-pack result "$A"                                  # the worker's full report; closes its pane
 rex-pack cancel "$A"                                  # close its pane
 rex-pack run -w codex -e high -t "…"                  # launch + wait + result in one go
+rex-pack run -w opencode -m provider/model -e high -t "…"   # OpenCode: pick the provider-qualified model
 rex-pack usage                                        # how much each worker has left
 rex-pack config set claude.model claude-opus-5-5      # save a default model
 rex-pack prune --dry-run                              # finished jobs older than 30 days, and the space they use
