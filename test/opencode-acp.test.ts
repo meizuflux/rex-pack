@@ -135,11 +135,16 @@ test("OpenCode ACP auto-approves only the canonical single report edit while com
   ]);
 
   // The report write is policy-approved. A different file, a multi-file edit and a shell command
-  // each go to the caller; the one-shot reject wins for the two edits and approve for the command.
-  assert.deepEqual(f.requests.map(({ nativeId, kind, paths, command, cwd }) => ({ nativeId, kind, paths, command, cwd })), [
+  // each go to the caller; the one-shot reject wins for the edits and approve for the command.
+  assert.deepEqual(f.requests.slice(0, 3).map(({ nativeId, kind, paths, command, cwd }) => ({ nativeId, kind, paths, command, cwd })), [
     { nativeId: "102", kind: "file_change", paths: [f.other], command: undefined, cwd: undefined },
     { nativeId: "103", kind: "file_change", paths: [f.report, f.other], command: undefined, cwd: undefined },
     { nativeId: "104", kind: "command", paths: undefined, command: "touch approved.txt", cwd: f.workdir },
+  ]);
+  // A custom edit to the report path, then a built-in write whose diff touches another path.
+  assert.deepEqual(f.requests.slice(3).map(({ nativeId, kind }) => ({ nativeId, kind })), [
+    { nativeId: "105", kind: "file_change" },
+    { nativeId: "106", kind: "file_change" },
   ]);
   assert.equal(readFileSync(join(f.workdir, "approved.txt"), "utf8"), "approved\n");
   assert.equal(f.policy.length, 1);

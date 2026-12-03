@@ -32,7 +32,9 @@ export const opencodeAcp = {
   args: ["acp"],
   signInHint: "Run `opencode auth login` to sign in.",
   addJobDirectory: true,
-  // OpenCode's write and edit tools put the target in rawInput.path.
+  // OpenCode's built-in write/edit tools put the target in rawInput.path. A custom tool with the
+  // same shape is not a known built-in operation, so it must still ask.
+  reportWriteTools: ["write", "edit", "patch"],
   reportWriteTarget: (input: Record<string, unknown>) =>
     typeof input.path === "string" ? input.path : undefined,
 } as const;

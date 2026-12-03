@@ -21,6 +21,8 @@ export interface AcpAgent {
   modes?: Record<HostSpec["approvals"], string>;
   addJobDirectory?: boolean;
   reportWriteTarget?: (input: Record<string, unknown>) => unknown;
+  /** Built-in operation names whose single-file edit may be the report write. */
+  reportWriteTools?: readonly string[];
 }
 
 type SessionSpec = Pick<HostSpec, "command" | "workdir" | "jobDir" | "model" | "effort" | "approvals">;
@@ -54,6 +56,7 @@ const updateSchema = z.object({ sessionId: id, update: record });
 const chunkSchema = z.object({ type: z.literal("text"), text: z.string() });
 const toolSchema = z.object({
   toolCallId: id,
+  name: z.string().nullish(),
   title: z.string().nullish(),
   kind: z.string().nullish(),
   status: z.string().nullish(),
@@ -84,6 +87,22 @@ interface ActiveTurn {
 }
 
 type ToolCall = z.infer<typeof toolSchema>;
+
+/** Paths named by a tool call's structured change content, or null when that content is ambiguous. */
+function contentChangePaths(content: unknown): string[] | null {
+  if (content === undefined || content === null) return [];
+  if (!Array.isArray(content)) return null;
+  const paths: string[] = [];
+  for (const entry of content) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return null;
+    const rec = entry as Record<string, unknown>;
+    if (rec.type === "diff" || typeof rec.path === "string") {
+      if (typeof rec.path !== "string" || rec.path.length === 0) return null;
+      paths.push(rec.path);
+    }
+  }
+  return paths;
+}
 
 /** ACP updates send only changed fields, so fill a call's gaps from what earlier updates said. */
 function mergeTool(known: ToolCall | undefined, next: ToolCall): ToolCall {
@@ -167,7 +186,7 @@ function classify(error: unknown, fallback: Failure["class"] = "provider", signI
       ...(time && Number.isFinite(time.getTime()) ? { resetAt: time.toISOString() } : {}) };
   }
   if (fallback === "sign_in" || code === "-32000" || data.kind === "authRequired"
-    || /auth(?:entication|orization)? (?:is )?(?:required|failed)|not (?:logged|signed) in|unauthenticated|unauthorized|invalid (?:api )?key|no (?:api )?key|missing credential/i.test(message)) {
+    || /auth(?:entication|orization)?[._ -]?(?:is[._ -]?)?(?:required|failed)|not (?:logged|signed) in|unauthenticated|unauthorized|invalid (?:api )?key|no (?:api )?key|missing credential/i.test(message)) {
     return {
       class: "sign_in",
       message: `ACP sign-in is required. ${signInHint ?? "Sign in with the worker CLI."}`,
@@ -495,7 +514,12 @@ export class AcpSession implements ProviderSession {
     const paths = toolCall.locations?.map(({ path }) => path) ?? [];
     const [target] = paths;
     const input = record.safeParse(toolCall.rawInput).data ?? {};
-    if (allow && toolCall.kind === "edit" && paths.length === 1 && this.agent.reportWriteTarget?.(input) === target
+    const contentPaths = contentChangePaths(toolCall.content);
+    const builtInWrite = this.agent.reportWriteTools === undefined
+      || (typeof toolCall.name === "string" && this.agent.reportWriteTools.includes(toolCall.name));
+    const allChangePathsMatch = contentPaths !== null && contentPaths.every((path) => path === target);
+    if (allow && toolCall.kind === "edit" && builtInWrite && allChangePathsMatch
+      && paths.length === 1 && this.agent.reportWriteTarget?.(input) === target
       && isCanonicalReportPath(this.spec.jobDir, target)
       && logReportWrite(this.spec.jobDir, target)) {
       this.hooks.policyDecision({ outcome: "approve", method, nativeId, nativeTurnId });

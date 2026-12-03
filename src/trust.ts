@@ -204,6 +204,23 @@ function withoutJsoncComments(text: string): string {
   return out;
 }
 
+/** Whether a parsed OpenCode value (or any nested value) configures a plugin. */
+function jsonConfiguresPlugins(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(jsonConfiguresPlugins);
+  if (value === null || typeof value !== "object") return false;
+  for (const [key, entry] of Object.entries(value)) {
+    if (key === "plugin" || key === "plugins") {
+      // An explicitly empty list configures nothing; anything else may load code.
+      const empty = entry === null
+        || (Array.isArray(entry) && entry.length === 0)
+        || (typeof entry === "object" && !Array.isArray(entry) && Object.keys(entry).length === 0);
+      if (!empty) return true;
+    }
+    if (jsonConfiguresPlugins(entry)) return true;
+  }
+  return false;
+}
+
 /** A config file that loads project plugins: OpenCode's code-bearing project settings. */
 function opencodeConfigLoadsPlugins(directory: string, configHome: string): boolean {
   for (const base of [directory, join(directory, ".opencode")]) {
@@ -211,9 +228,16 @@ function opencodeConfigLoadsPlugins(directory: string, configHome: string): bool
     for (const name of ["opencode.json", "opencode.jsonc"]) {
       const config = optionalFile(join(base, name));
       if (config === undefined) continue;
-      // JSONC is read as text here, the same way Codex's TOML hooks are, so comments and a
-      // trailing comma cannot hide a plugin from the gate.
-      if (/"plugins?"\s*:/.test(withoutJsoncComments(config))) return true;
+      // OpenCode reads JSONC, so parse the comment-free text rather than matching raw source:
+      // an escaped key like "plu\u0067in" still counts, and an unparseable config is treated as
+      // potentially executable rather than silently trusted.
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(withoutJsoncComments(config));
+      } catch {
+        return true;
+      }
+      if (jsonConfiguresPlugins(parsed)) return true;
     }
   }
   return false;
@@ -233,7 +257,9 @@ export function hasProjectHooks(provider: HostSpec["provider"], workdir: string,
         if (directory !== configHome && ["plugins", "plugin", "tool", "tools"].some((name) =>
           lstatSync(join(directory, name), { throwIfNoEntry: false }))) return true;
         if (opencodeConfigLoadsPlugins(layer, configHome)) return true;
-        if (layer === dirname(layer) || lstatSync(join(layer, ".git"), { throwIfNoEntry: false })) return false;
+        // OpenCode discovers project config above the checkout too, so keep walking to the
+        // filesystem root rather than stopping at the nearest .git.
+        if (layer === dirname(layer)) return false;
         continue;
       }
       if (provider === "grok" || provider === "muse") {

@@ -167,14 +167,16 @@ for await (const line of createInterface({ input: process.stdin })) {
             toolCallId: "call-report", name: "write", title: "write", kind: "edit",
             locations: [{ path: report }],
             rawInput: { path: report, content: "report body\n" },
+            content: [{ type: "diff", path: report, diff: "@@ -1 +1 @@\n-a\n+b\n" }],
           });
         } else if (mode.startsWith("opencode-report-") && text === "negative") {
-          const target = mode === "opencode-report-noncanonical"
-            ? `${jobDir}/../job/result.md`
-            : mode === "opencode-report-symlink"
-              ? join(jobDir, "report-link.md")
-              : report;
-          if (mode === "opencode-report-symlink") symlinkSync(report, target);
+          const target = mode === "opencode-report-noncanonical" ? `${jobDir}/../job/result.md` : report;
+          if (mode === "opencode-report-symlink") {
+            // Put the symlink at the canonical report name; a differently named link would only
+            // exercise the name check, not the canonical-path check.
+            writeFileSync(join(jobDir, "decoy.md"), "decoy\n");
+            symlinkSync(join(jobDir, "decoy.md"), target);
+          }
           if (mode === "opencode-report-hardlink") {
             writeFileSync(report, "already written\n");
             linkSync(report, join(jobDir, "report-hardlink.md"));
@@ -196,6 +198,8 @@ for await (const line of createInterface({ input: process.stdin })) {
         chunk("hello ");
         chunk("ignore", "different-session");
         send({ id: 99, method: "_x.ai/unknown", params: {} });
+      } else if (text === "auth_required") {
+        send({ id, error: { code: -32603, message: "auth_required" } });
       } else if (text === "second") {
         send({ id: previousId, result: { stopReason: "refusal" } });
         chunk("second");
@@ -289,6 +293,40 @@ for await (const line of createInterface({ input: process.stdin })) {
           assert.deepEqual(result, { outcome: { outcome: "selected", optionId: "once" } });
           writeFileSync(join(process.cwd(), "approved.txt"), "approved\n");
           opencodeUpdate({ sessionUpdate: "tool_call_update", toolCallId: "call-shell", status: "completed" });
+          // A custom edit with the report target is not a positively identified built-in write.
+          opencodeUpdate({
+            sessionUpdate: "tool_call", toolCallId: "call-unknown", name: "custom_write", title: "custom_write",
+            kind: "edit", status: "pending", locations: [], rawInput: {},
+          });
+          opencodePermission(105, {
+            toolCallId: "call-unknown", name: "custom_write", title: "custom_write", kind: "edit",
+            locations: [{ path: report }],
+            rawInput: { path: report, content: "no\n" },
+            content: [{ type: "diff", path: report, diff: "@@ -1 +1 @@\n-a\n+b\n" }],
+          });
+        } else if (id === 105) {
+          // Keep the fake running if an older implementation auto-approves this custom edit, so
+          // the test fails on the missing request instead of a closed pipe.
+          if (result?.outcome?.optionId !== "once") {
+            assert.deepEqual(result, { outcome: { outcome: "selected", optionId: "reject" } });
+          }
+          opencodeUpdate({ sessionUpdate: "tool_call_update", toolCallId: "call-unknown", status: "failed" });
+          // A built-in write whose diff also touches another path is not a single-target report edit.
+          opencodeUpdate({
+            sessionUpdate: "tool_call", toolCallId: "call-content-other", name: "write", title: "write",
+            kind: "edit", status: "pending", locations: [], rawInput: {},
+          });
+          opencodePermission(106, {
+            toolCallId: "call-content-other", name: "write", title: "write", kind: "edit",
+            locations: [{ path: report }],
+            rawInput: { path: report, content: "no\n" },
+            content: [{ type: "diff", path: other, diff: "@@ -1 +1 @@\n-a\n+b\n" }],
+          });
+        } else if (id === 106) {
+          if (result?.outcome?.optionId !== "once") {
+            assert.deepEqual(result, { outcome: { outcome: "selected", optionId: "reject" } });
+          }
+          opencodeUpdate({ sessionUpdate: "tool_call_update", toolCallId: "call-content-other", status: "failed" });
           chunk("permissions done");
           finish();
         } else if (id === 301) {

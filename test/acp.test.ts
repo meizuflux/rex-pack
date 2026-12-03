@@ -95,6 +95,14 @@ test("ACP cached authentication is passive and errors map to sign_in", { timeout
   assert.equal(await setup(t, "passive").session.checkAuth(), "signed_in");
   assert.equal(await setup(t, "signed-out").session.checkAuth(), "signed_out");
   await assert.rejects(setup(t, "signed-out").session.open(), { class: "sign_in", code: "-32000" });
+
+  // Older agents spell it with a separator; that still means sign-in.
+  const legacy = setup(t, "legacy-auth");
+  await legacy.session.open();
+  const turn = await legacy.start(1, "auth_required");
+  const ended = await turn.end;
+  assert.equal(ended.status, "failed");
+  assert.equal(ended.failure?.class, "sign_in");
 });
 
 test("ACP sends the cancelled outcome for a permission pending at interrupt", { timeout: 6000 }, async (t) => {

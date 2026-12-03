@@ -184,6 +184,19 @@ test("opencode: a nested folder sees the ancestor .opencode plugin list up to .g
   assert.equal(hasProjectHooks("opencode", join(main, "src", "deep"), home), true);
 });
 
+test("opencode: a project plugin list above the git root still needs hook trust", (t) => {
+  const { root, main, home } = repo(t);
+  mkdirSync(join(root, ".opencode"), { recursive: true });
+  writeFileSync(join(root, ".opencode", "opencode.jsonc"), '{"plugin":["./harmless"]}');
+  assert.equal(hasProjectHooks("opencode", main, home), true);
+});
+
+test("opencode: an escaped plugin key is recognized after parsing", (t) => {
+  const { main, home } = repo(t);
+  writeFileSync(join(main, "opencode.json"), '{"plu\\u0067in":["./harmless"]}');
+  assert.equal(hasProjectHooks("opencode", main, home), true);
+});
+
 test("codex hooks: a worktree sees the main checkout's hooks, which Codex loads for it", (t) => {
   const { main, beside, home } = repo(t);
   assert.equal(hasProjectHooks("codex", join(beside, "src"), home), false);
