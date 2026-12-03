@@ -90,5 +90,5 @@ its menu indicator on that Mac.
 agy and Pi run their normal apps in a Rex pane. rex-pack types the brief with `rex send` and reads
 the agent's Rex program status to know when the turn is over and whether it's waiting on you. It
 works, but it knows less: an error is whatever the screen says, and a blocked worker means you look
-at its pane. Any structured worker can be put on this path with
+at its pane. Any structured worker that has a pane form can be put on this path with
 `rex-pack config set WORKER.transport pane`.

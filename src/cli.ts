@@ -212,10 +212,21 @@ function sdkInstalled(): boolean {
 async function checkWorker(worker: ReturnType<typeof resolveWorker>, installed: boolean) {
   const provider = worker.adapter.name;
   if (provider !== "claude" && provider !== "codex" && provider !== "grok" && provider !== "opencode" && provider !== "muse") return null;
-  const sdk = provider === "claude" ? { sdkInstalled: sdkInstalled() } : {};
-  if (!installed) return { status: "not_installed", ...sdk };
-  const claude = provider === "claude";
   const command = worker.command.includes("/") ? resolve(worker.command) : worker.command;
+  if (provider === "claude") {
+    const sdk = { sdkInstalled: sdkInstalled() };
+    if (!installed) return { status: "not_installed", ...sdk };
+    const probe = spawnSync(command, ["auth", "status", "--json"], {
+      env: claudeEnvironment(claudeConfigDirEnv()),
+      cwd: tmpdir(), encoding: "utf8", timeout: 5_000,
+      killSignal: "SIGKILL", maxBuffer: 128 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    if (probe.error || probe.signal) return { status: "unverified", ...sdk };
+    const signedIn = probe.status === 0 && !checkClaudeAuthStatus(probe.stdout);
+    return { status: signedIn ? "signed_in" : "unverified", ...sdk };
+  }
+  if (!installed) return { status: "not_installed" };
   if (provider === "grok") {
     const workdir = tmpdir();
     const probe = new AcpSession({ command, workdir, jobDir: workdir, model: null, effort: null, approvals: "auto" }, {
@@ -226,19 +237,15 @@ async function checkWorker(worker: ReturnType<typeof resolveWorker>, installed: 
   if (provider === "opencode") {
     // Neither ACP authenticate nor a saved connection proves the provider will accept a turn,
     // so an installed OpenCode is always an inconclusive reading. Probing would only claim more.
-    return { status: "unverified", ...sdk };
+    return { status: "unverified" };
   }
-  const probe = spawnSync(command, claude ? ["auth", "status", "--json"] : provider === "muse" ? ["usage"] : ["login", "status"], {
-    env: claude ? claudeEnvironment(claudeConfigDirEnv()) : process.env,
+  const probe = spawnSync(command, provider === "muse" ? ["usage"] : ["login", "status"], {
+    env: process.env,
     cwd: tmpdir(), encoding: "utf8", timeout: provider === "muse" ? 20_000 : 5_000,
     killSignal: "SIGKILL", maxBuffer: 128 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  if (probe.error || probe.signal) return { status: "unverified", ...sdk };
-  if (claude) {
-    const signedIn = probe.status === 0 && !checkClaudeAuthStatus(probe.stdout);
-    return { status: signedIn ? "signed_in" : "unverified", ...sdk };
-  }
+  if (probe.error || probe.signal) return { status: "unverified" };
   if (probe.status === 0) return { status: "signed_in" };
   const output = `${probe.stdout}\n${probe.stderr}`;
   const signedOut = provider === "muse"

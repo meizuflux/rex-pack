@@ -105,6 +105,22 @@ test("ACP cached authentication is passive and errors map to sign_in", { timeout
   assert.equal(ended.failure?.class, "sign_in");
 });
 
+test("ACP narrows key errors to explicit API-key failures", { timeout: 6000 }, async (t) => {
+  const generic = setup(t, "legacy-auth");
+  await generic.session.open();
+  const genericTurn = await generic.start(1, "invalid-key");
+  const genericEnd = await genericTurn.end;
+  assert.equal(genericEnd.status, "failed");
+  assert.equal(genericEnd.failure?.class, "provider");
+
+  const api = setup(t, "legacy-auth");
+  await api.session.open();
+  const apiTurn = await api.start(1, "api-key");
+  const apiEnd = await apiTurn.end;
+  assert.equal(apiEnd.status, "failed");
+  assert.equal(apiEnd.failure?.class, "sign_in");
+});
+
 test("ACP sends the cancelled outcome for a permission pending at interrupt", { timeout: 6000 }, async (t) => {
   const { session, start, firstRequest } = setup(t, "cancel", {}, async (_draft, signal) =>
     new Promise((resolve) => signal.addEventListener("abort", () => resolve({ kind: "cancel" }), { once: true })));

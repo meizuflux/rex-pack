@@ -115,6 +115,30 @@ test("OpenCode authentication is unverified because authenticate does not prove 
   assert.match(ended.failure?.message ?? "", /opencode auth login/);
 });
 
+test("OpenCode ACP keeps the sign-in hint when set_config_option fails", { timeout: 6000 }, async (t) => {
+  const { session } = setup(t, "opencode-config-auth");
+  await assert.rejects(session.open(), (error: { class?: string; message?: string }) =>
+    error.class === "sign_in" && /opencode auth login/.test(error.message ?? ""));
+});
+
+test("OpenCode ACP treats only explicit API-key failures as sign_in", { timeout: 6000 }, async (t) => {
+  const invalid = setup(t, "opencode-invalid-key");
+  await invalid.session.open();
+  const invalidTurn = await invalid.start(1, "invalid key");
+  const invalidEnd = await invalidTurn.end;
+  assert.equal(invalidEnd.status, "failed");
+  assert.equal(invalidEnd.failure?.class, "provider");
+  assert.match(invalidEnd.failure?.message ?? "", /invalid key/);
+
+  const missing = setup(t, "opencode-api-key");
+  await missing.session.open();
+  const missingTurn = await missing.start(1, "missing key");
+  const missingEnd = await missingTurn.end;
+  assert.equal(missingEnd.status, "failed");
+  assert.equal(missingEnd.failure?.class, "sign_in");
+  assert.match(missingEnd.failure?.message ?? "", /opencode auth login/);
+});
+
 test("OpenCode ACP auto-approves only the canonical single report edit while command and multi-file writes ask", { timeout: 6000 }, async (t) => {
   const f = setup(t, "opencode-permissions", async (request) => ({
     kind: request.kind === "command" ? "approve" : "deny",

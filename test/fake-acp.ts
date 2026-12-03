@@ -134,6 +134,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     case "session/set_config_option": {
       assert.equal(stage, "ready");
+      if (opencode && mode === "opencode-config-auth") {
+        send({ id, error: { code: -32000, message: "Authentication required" } });
+        break;
+      }
       if (opencode) {
         assert.deepEqual(params, step === 0
           ? { sessionId, configId: "model", value: opencodeModel }
@@ -161,6 +165,10 @@ for await (const line of createInterface({ input: process.stdin })) {
         const other = join(process.cwd(), "other.md");
         if (mode === "opencode-auth") {
           send({ id, error: { code: -32000, message: "Authentication required" } });
+        } else if (mode === "opencode-invalid-key") {
+          send({ id, error: { code: -32603, message: 'invalid key "provider" in config' } });
+        } else if (mode === "opencode-api-key") {
+          send({ id, error: { code: -32603, message: "No API key provided" } });
         } else if (mode === "opencode-permissions" && text === "permissions") {
           opencodeEdit("call-report", report, "pending");
           opencodePermission(101, {
@@ -200,6 +208,11 @@ for await (const line of createInterface({ input: process.stdin })) {
         send({ id: 99, method: "_x.ai/unknown", params: {} });
       } else if (text === "auth_required") {
         send({ id, error: { code: -32603, message: "auth_required" } });
+      } else if (text === "invalid-key") {
+        // A config or data key is not an API credential.
+        send({ id, error: { code: -32603, message: 'invalid key "provider" in config' } });
+      } else if (text === "api-key") {
+        send({ id, error: { code: -32603, message: "No API key provided" } });
       } else if (text === "second") {
         send({ id: previousId, result: { stopReason: "refusal" } });
         chunk("second");

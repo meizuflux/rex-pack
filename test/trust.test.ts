@@ -197,6 +197,35 @@ test("opencode: an escaped plugin key is recognized after parsing", (t) => {
   assert.equal(hasProjectHooks("opencode", main, home), true);
 });
 
+test("opencode: JSONC trailing commas parse, while ambiguous config still fails closed", (t) => {
+  const { main, home } = repo(t);
+  mkdirSync(join(main, ".opencode"), { recursive: true });
+  const config = join(main, ".opencode", "opencode.jsonc");
+  writeFileSync(config, '{\n  "theme": "plain",\n  "plugin": [],\n}\n');
+  assert.equal(hasProjectHooks("opencode", main, home), false, "a trailing comma and an empty plugin list are ordinary config");
+  writeFileSync(config, '{\n  "theme": "plain",\n  "plugin": ["./local"],\n}\n');
+  assert.equal(hasProjectHooks("opencode", main, home), true, "a plugin list after a trailing comma is still detected");
+  writeFileSync(config, '{"theme":"plain",,}');
+  assert.equal(hasProjectHooks("opencode", main, home), true, "a doubled comma is ambiguous and must need hook trust");
+  writeFileSync(config, '{"theme":"unterminated');
+  assert.equal(hasProjectHooks("opencode", main, home), true, "unparseable config must need hook trust");
+});
+
+test("opencode: the real global config home is skipped, but a home-ancestor .opencode is project code", (t) => {
+  const { home } = repo(t);
+  const project = join(home, "project");
+  mkdirSync(project);
+  const globalHome = join(home, ".config", "opencode");
+  mkdirSync(globalHome, { recursive: true });
+  writeFileSync(join(globalHome, "opencode.json"), '{"plugin":["./global"]}');
+  assert.equal(hasProjectHooks("opencode", project, globalHome), false, "the global config home is not project code");
+  // OpenCode discovers ancestor project config below $HOME when the workdir is below it, so this
+  // is project code even though it sits in the home folder.
+  mkdirSync(join(home, ".opencode"));
+  writeFileSync(join(home, ".opencode", "opencode.jsonc"), '{"plugin":["./home"],}');
+  assert.equal(hasProjectHooks("opencode", project, globalHome), true);
+});
+
 test("codex hooks: a worktree sees the main checkout's hooks, which Codex loads for it", (t) => {
   const { main, beside, home } = repo(t);
   assert.equal(hasProjectHooks("codex", join(beside, "src"), home), false);

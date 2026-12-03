@@ -204,6 +204,66 @@ function withoutJsoncComments(text: string): string {
   return out;
 }
 
+/**
+ * Drop JSONC trailing commas outside strings. Only a comma after a value, before `}` or `]`, is
+ * removed; a leading, doubled, or otherwise ambiguous comma is left for JSON.parse to reject, so
+ * malformed config still fails closed.
+ */
+function withoutJsoncTrailingCommas(text: string): string {
+  let out = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quote) {
+      out += ch;
+      if (ch === "\\") {
+        const next = text[++i];
+        if (next !== undefined) out += next;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === ",") {
+      let next = i + 1;
+      while (next < text.length && /\s/.test(text[next]!)) next++;
+      if (text[next] === "}" || text[next] === "]") {
+        let previous = out.length - 1;
+        while (previous >= 0 && /\s/.test(out[previous]!)) previous--;
+        const before = out[previous];
+        if (before !== undefined && before !== "{" && before !== "[" && before !== "," && before !== ":") {
+          continue;
+        }
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/** Parse OpenCode's JSONC after comments and trailing commas, or undefined when it is not clear. */
+function parseJsonc(text: string): unknown {
+  try {
+    return JSON.parse(withoutJsoncTrailingCommas(withoutJsoncComments(text)));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether two config paths name the same folder, following a symlinked config home. */
+function sameDirectory(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return resolve(a) === resolve(b);
+  }
+}
+
 /** Whether a parsed OpenCode value (or any nested value) configures a plugin. */
 function jsonConfiguresPlugins(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(jsonConfiguresPlugins);
@@ -222,21 +282,19 @@ function jsonConfiguresPlugins(value: unknown): boolean {
 }
 
 /** A config file that loads project plugins: OpenCode's code-bearing project settings. */
-function opencodeConfigLoadsPlugins(directory: string, configHome: string): boolean {
+function opencodeConfigLoadsPlugins(directory: string, globalConfigHome: string): boolean {
   for (const base of [directory, join(directory, ".opencode")]) {
-    if (base === configHome) continue;
+    // Only the real global config home is out of scope. The same .opencode folder below $HOME is
+    // an ancestor project config that OpenCode loads, so it still needs hook trust.
+    if (sameDirectory(base, globalConfigHome)) continue;
     for (const name of ["opencode.json", "opencode.jsonc"]) {
       const config = optionalFile(join(base, name));
       if (config === undefined) continue;
-      // OpenCode reads JSONC, so parse the comment-free text rather than matching raw source:
-      // an escaped key like "plu\u0067in" still counts, and an unparseable config is treated as
-      // potentially executable rather than silently trusted.
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(withoutJsoncComments(config));
-      } catch {
-        return true;
-      }
+      // OpenCode reads JSONC, so parse comments and trailing commas out rather than matching raw
+      // source: an escaped key like "plu\u0067in" still counts, and an unparseable or ambiguous
+      // config is treated as potentially executable rather than silently trusted.
+      const parsed = parseJsonc(config);
+      if (parsed === undefined) return true;
       if (jsonConfiguresPlugins(parsed)) return true;
     }
   }
@@ -254,11 +312,12 @@ export function hasProjectHooks(provider: HostSpec["provider"], workdir: string,
         // OpenCode loads project plugins that run as code, from .opencode/plugins/ and from the
         // plugin lists in project config files. Its ordinary project config is not a hook.
         const directory = join(layer, ".opencode");
-        if (directory !== configHome && ["plugins", "plugin", "tool", "tools"].some((name) =>
+        if (!sameDirectory(directory, configHome) && ["plugins", "plugin", "tool", "tools"].some((name) =>
           lstatSync(join(directory, name), { throwIfNoEntry: false }))) return true;
         if (opencodeConfigLoadsPlugins(layer, configHome)) return true;
-        // OpenCode discovers project config above the checkout too, so keep walking to the
-        // filesystem root rather than stopping at the nearest .git.
+        // OpenCode discovers project config in every ancestor up to the filesystem root, including
+        // folders below $HOME, so keep walking rather than stopping at the nearest .git or home.
+        // The real global config home is excluded above; everything else is project code.
         if (layer === dirname(layer)) return false;
         continue;
       }

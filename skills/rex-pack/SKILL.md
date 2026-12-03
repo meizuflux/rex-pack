@@ -1,6 +1,6 @@
 ---
 name: rex-pack
-description: Delegate a bounded task to another coding agent (Claude Code, Codex, Antigravity agy for Google Neon and other Gemini models, Pi with any model including local ones, and other agents Rex supports) running in its own Rex pane on that CLI's existing sign-in, and bring its complete report back into this conversation. Use when the user asks for a subagent or worker from another agent or model, or to run tasks in parallel across agents, from a known Rex parent pane. Also use when the user starts a request with "rex pack" or asks to save, show, change, or remove a playbook (a saved way to run the pack).
+description: Delegate a bounded task to another coding agent (Claude Code, Codex, OpenCode, Antigravity agy for Google Neon and other Gemini models, Pi with any model including local ones, and other agents Rex supports) running in its own Rex pane on that CLI's existing sign-in, and bring its complete report back into this conversation. Use when the user asks for a subagent or worker from another agent or model, or to run tasks in parallel across agents, from a known Rex parent pane. Also use when the user starts a request with "rex pack" or asks to save, show, change, or remove a playbook (a saved way to run the pack).
 ---
 
 # Delegate to rex-pack workers
@@ -20,8 +20,9 @@ only if it runs (a version-manager shim for another Node version won't), and `re
 symlinked skill folder so the fallback lands in the repo's `dist/`.
 
 `workers` lists built-in and saved workers, whether each CLI is installed, and its model.
-`neon` and `gemini` mean `agy`. Use `$RP workers --check` to check Claude, Codex, and Grok
-sign-in without sending a prompt.
+`neon` and `gemini` mean `agy`. Use `$RP workers --check` to check Claude, Codex, Grok, and Muse
+sign-in without sending a prompt; OpenCode reports `unverified` because ACP auth does not prove
+provider credentials.
 
 Before a big parallel run, check headroom with `$RP usage --json` (it reads only what each CLI
 reports and never starts a turn). For the worker and model you plan to use, look at fresh
@@ -55,7 +56,7 @@ what could not be read, never guess.
   the worker's saved speed, then its base worker's saved speed (including `use:` variants).
 - Codex passes along any service tier its CLI and API accept (such as `priority`, its alias
   `fast`, `flex`, or `ultrafast` where offered). Claude accepts `fast` only (fast mode). `agy`,
-  `grok`, `pi`, and `muse` have no speed option and fail with an error.
+  `grok`, `opencode`, `pi`, and `muse` have no speed option and fail with an error.
 - In structured (host) mode, rex-pack checks that the provider applied the requested speed
   before sending the prompt, and fails rather than silently downgrading. The report and `status`
   show the provider-reported `Speed: …` line next to `Model:` and `Effort:`. Mention it if it
@@ -73,7 +74,8 @@ what could not be read, never guess.
   brief and ask the worker to use native `cua_repl`. The worker pane shows any app-access
   request. ChatGPT displays the menu indicator on the Mac running the worker.
 - Grok and Pi never ask before acting, so they refuse `approvals: ask` and act with the
-  user's full permissions. Muse asks only about actions its sandbox and rules don't cover.
+  user's full permissions. OpenCode follows its own permission rules, not rex-pack's gate, so it
+  also refuses `approvals: ask`. Muse asks only about actions its sandbox and rules don't cover.
 
 ## Other agents and variants
 
@@ -95,10 +97,10 @@ $RP config set inkling.command ~/.local/bin/pi-inkling   # executable script; en
 $RP config set inkling.usage local                       # `$RP usage` reports "local model: no limits"
 ```
 
-Write that wrapper only with the user's OK, copying what their alias does. Claude, Codex, Grok, and Muse
-use structured transports by default. The pane transport uses Rex status from supported CLIs and
-the bundled Pi extension. For any other agent, tell the user it isn't supported. Pi workers
-have no approval prompts and act with the user's full permissions.
+Write that wrapper only with the user's OK, copying what their alias does. Claude, Codex, Grok,
+OpenCode, and Muse use structured transports by default. The pane transport uses Rex status from
+supported CLIs and the bundled Pi extension. For any other agent, tell the user it isn't supported.
+Pi workers have no approval prompts and act with the user's full permissions.
 
 ## Playbooks
 
@@ -253,8 +255,8 @@ with a symbol.
    - Steer only to correct course: a wrong file, a changed constraint, "stop doing X". For new
      work, wait for the report and send a follow-up.
    - Answer requests with `approve`, `deny`, or `answer`, or in the pane. Never with `send`.
-   - A refused `send` (Grok, pane workers, a turn typed in the pane, a turn still starting, a
-     turn being interrupted) took nothing. Wait for the turn to end, then send again.
+   - A refused `send` (Grok, OpenCode, pane workers, a turn typed in the pane, a turn still
+     starting, a turn being interrupted) took nothing. Wait for the turn to end, then send again.
    - "can't tell whether turn N got this input": don't resend. Wait, then read the report.
    - Muse confirms at its next model step, so a steering `send` can take up to 15 s.
    - A `send` that arrives after the turn ended starts a new turn.
@@ -299,7 +301,7 @@ exit 11, instead of waiting); "don't restart it if it crashes" means
 |---|---|---|
 | Claude, Codex | yes | auto-resume, `resume`, `recover` |
 | agy (pane) | no | survives Rex outages; an unexpected pane exit is reported clearly (`screen.txt` when captured). rex-pack can't resume it; the user can run `agy --resume <id>` (rex-pack records no agy conversation ID) |
-| Grok (ACP), Muse (MSP), Pi | no | held for inspection |
+| Grok (ACP), OpenCode (ACP), Muse (MSP), Pi | no | held for inspection |
 
 ## Rules
 

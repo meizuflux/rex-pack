@@ -186,7 +186,7 @@ function classify(error: unknown, fallback: Failure["class"] = "provider", signI
       ...(time && Number.isFinite(time.getTime()) ? { resetAt: time.toISOString() } : {}) };
   }
   if (fallback === "sign_in" || code === "-32000" || data.kind === "authRequired"
-    || /auth(?:entication|orization)?[._ -]?(?:is[._ -]?)?(?:required|failed)|not (?:logged|signed) in|unauthenticated|unauthorized|invalid (?:api )?key|no (?:api )?key|missing credential/i.test(message)) {
+    || /auth(?:entication|orization)?[._ -]?(?:is[._ -]?)?(?:required|failed)|not (?:logged|signed) in|unauthenticated|unauthorized|invalid api key|no api key|missing api key|api key (?:is )?(?:invalid|missing|not (?:set|configured|provided))|missing credential/i.test(message)) {
     return {
       class: "sign_in",
       message: `ACP sign-in is required. ${signInHint ?? "Sign in with the worker CLI."}`,
@@ -288,7 +288,7 @@ export class AcpSession implements ProviderSession {
         const response = await rpc.call("session/set_config_option", {
           sessionId: ready.sessionId, configId: option.id, value,
         }).catch((error: unknown) => {
-          throw classify(error, "model_unavailable");
+          throw classify(error, "model_unavailable", this.agent.signInHint);
         });
         config = options(checked(z.object({ configOptions }), response, "session/set_config_option").configOptions);
         if (config.find((entry) => entry.id === option.id)?.currentValue !== value) {
