@@ -307,12 +307,15 @@ export class HostTransport implements Transport {
     try {
       const provider = worker.adapter.structured;
       if (!provider) throw new Error(`${worker.adapter.label} has no structured transport`);
-      const { configVariable, configDirectory } = providers[provider];
+      const { configVariable, configDirectory, folderTrust } = providers[provider];
       const workdir = realpathSync(job.workdir);
       const configDir = configVariable ? process.env[configVariable] : undefined;
       const configDirEnv = configDir ? resolve(configDir) : configDir ?? null;
       const configHome = resolve(configDirEnv || join(homedir(), configDirectory));
-      const folder = trust || recordsFolderTrust(provider, configHome, workdir, configDirEnv, { inParentFolder: !!inParentFolder });
+      // An agent with no folder-trust prompt has no saved trust to defer to; its code-bearing
+      // project settings are still gated below.
+      const folder = folderTrust === "none"
+        || trust || recordsFolderTrust(provider, configHome, workdir, configDirEnv, { inParentFolder: !!inParentFolder });
       if (!folder) return { ok: false, block, status: "blocked", detail: `folder is untrusted: ${worker.adapter.label} has no saved trust for ${workdir} or its repository. If you made this folder for the task or it is the user's project, launch again with --trust` };
       const hooks = trustHooks || !hasProjectHooks(provider, workdir, configHome);
       if (!hooks) return { ok: false, block, status: "blocked", detail: "project hooks need approval; launch with --trust-hooks" };
@@ -327,7 +330,11 @@ export class HostTransport implements Transport {
         version: 1, jobId: job.id, stateDir, hostDir, workdir, jobDir: realpathSync(job.job_dir),
         provider, command, model: worker.model, effort: worker.effort, approvals: worker.approvals,
         ...(worker.speed !== null ? { speed: worker.speed } : {}),
-        trust: { folder, hooks, reason: trust ? "explicit folder trust or rex-pack worktree" : "saved folder trust" },
+        trust: {
+          folder, hooks,
+          reason: folderTrust === "none" ? `${worker.adapter.label} does not prompt for folder trust`
+            : trust ? "explicit folder trust or rex-pack worktree" : "saved folder trust",
+        },
         configHome, configDirEnv, cliDecisions: this.options.cliDecisions?.(provider) ?? providers[provider].cliDecisions,
         ...(worker.name ? { worker: worker.name } : {}),
         ...(job.label && job.label !== job.id ? { label: job.label } : {}),

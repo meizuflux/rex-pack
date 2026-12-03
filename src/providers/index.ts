@@ -1,6 +1,6 @@
 import type { HostSpec } from "../host/protocol.ts";
 import type { ProviderSession, SessionHooks } from "../host/session.ts";
-import { grokAcp } from "../workers.ts";
+import { grokAcp, opencodeAcp } from "../workers.ts";
 import { AcpSession } from "./acp.ts";
 import { ClaudeSession } from "./claude.ts";
 import { createCodexSession } from "./codex.ts";
@@ -10,6 +10,8 @@ interface Provider {
   cliDecisions: boolean;
   configVariable?: string;
   configDirectory: string;
+  /** "none" for an agent that never asks whether a folder is trusted, so there is nothing to record. */
+  folderTrust?: "saved" | "none";
   create(spec: HostSpec, hooks: SessionHooks): ProviderSession;
 }
 
@@ -22,6 +24,9 @@ export const providers: Readonly<Record<HostSpec["provider"], Readonly<Provider>
     create: createCodexSession },
   grok: { cliDecisions: false, configVariable: "GROK_HOME", configDirectory: ".grok",
     create: (spec, hooks) => new AcpSession(spec, hooks, grokAcp) },
+  opencode: { cliDecisions: false, configVariable: "OPENCODE_CONFIG_DIR", configDirectory: ".config/opencode",
+    folderTrust: "none",
+    create: (spec, hooks) => new AcpSession(spec, hooks, opencodeAcp) },
   muse: { cliDecisions: false, configDirectory: ".config/muse",
     create: (spec, hooks) => new MuseSession(spec, hooks) },
 };

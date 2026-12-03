@@ -168,6 +168,56 @@ function hasClaudeHooks(directory: string): boolean {
   });
 }
 
+/** Remove JSONC comments without touching quoted strings, so a comment cannot hide a key. */
+function withoutJsoncComments(text: string): string {
+  let out = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quote) {
+      out += ch;
+      if (ch === "\\") {
+        const next = text[++i];
+        if (next !== undefined) out += next;
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") i++;
+      out += "\n";
+    } else if (ch === "/" && text[i + 1] === "*") {
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
+      i++;
+      out += " ";
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+/** A config file that loads project plugins: OpenCode's code-bearing project settings. */
+function opencodeConfigLoadsPlugins(directory: string): boolean {
+  for (const base of [directory, join(directory, ".opencode")]) {
+    for (const name of ["opencode.json", "opencode.jsonc"]) {
+      const config = optionalFile(join(base, name));
+      if (config === undefined) continue;
+      // JSONC is read as text here, the same way Codex's TOML hooks are, so comments and a
+      // trailing comma cannot hide a plugin from the gate.
+      if (/"plugins?"\s*:/.test(withoutJsoncComments(config))) return true;
+    }
+  }
+  return false;
+}
+
 export function hasProjectHooks(provider: HostSpec["provider"], workdir: string, configHome: string): boolean {
   try {
     if (provider === "claude") return hasClaudeHooks(join(workdir, ".claude"));
@@ -175,6 +225,16 @@ export function hasProjectHooks(provider: HostSpec["provider"], workdir: string,
     // Codex can discover a project root above the nearest .git through custom markers.
     // Check every possible project layer before starting the provider.
     for (let layer = workdir; ; layer = dirname(layer)) {
+      if (provider === "opencode") {
+        // OpenCode loads project plugins that run as code, from .opencode/plugins/ and from the
+        // plugin lists in project config files. Its ordinary project config is not a hook.
+        const directory = join(layer, ".opencode");
+        if (directory !== configHome && ["plugins", "plugin", "tool", "tools"].some((name) =>
+          lstatSync(join(directory, name), { throwIfNoEntry: false }))) return true;
+        if (opencodeConfigLoadsPlugins(layer)) return true;
+        if (layer === dirname(layer) || lstatSync(join(layer, ".git"), { throwIfNoEntry: false })) return false;
+        continue;
+      }
       if (provider === "grok" || provider === "muse") {
         const directory = join(layer, provider === "grok" ? ".grok" : ".muse");
         const entries = provider === "grok" ? ["hooks", "plugins"] : ["hooks.json", "hooks", "plugins"];

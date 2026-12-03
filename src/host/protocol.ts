@@ -25,7 +25,7 @@ export const HostSpec = z.strictObject({
   hostDir: absolutePath,
   jobDir: absolutePath,
   workdir: absolutePath,
-  provider: z.enum(["codex", "claude", "grok", "muse"]),
+  provider: z.enum(["codex", "claude", "grok", "opencode", "muse"]),
   command: absolutePath,
   model: z.string().nullable(),
   effort: z.string().nullable(),

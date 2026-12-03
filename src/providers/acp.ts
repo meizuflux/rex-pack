@@ -16,6 +16,8 @@ import { isCanonicalReportPath, logReportWrite } from "./policy.ts";
 export interface AcpAgent {
   args: readonly string[];
   cachedAuthMethod?: string;
+  /** Appended to the sign-in failure's message. */
+  signInHint?: string;
   modes?: Record<HostSpec["approvals"], string>;
   addJobDirectory?: boolean;
   reportWriteTarget?: (input: Record<string, unknown>) => unknown;
@@ -146,7 +148,7 @@ function checked<T>(schema: z.ZodType<T>, value: unknown, method: string): T {
   return result.data;
 }
 
-function classify(error: unknown, fallback: Failure["class"] = "provider"): Failure {
+function classify(error: unknown, fallback: Failure["class"] = "provider", signInHint?: string): Failure {
   const parsed = Failure.safeParse(error);
   if (parsed.success) return parsed.data;
   if (error instanceof RpcTransportError) return transportFailure(error.message);
@@ -165,8 +167,12 @@ function classify(error: unknown, fallback: Failure["class"] = "provider"): Fail
       ...(time && Number.isFinite(time.getTime()) ? { resetAt: time.toISOString() } : {}) };
   }
   if (fallback === "sign_in" || code === "-32000" || data.kind === "authRequired"
-    || /auth.required|not (?:logged|signed) in|unauthenticated|unauthorized/i.test(message)) {
-    return { class: "sign_in", message: "ACP sign-in is required. Sign in with the worker CLI.", code, retryable: false };
+    || /auth(?:entication|orization)? (?:is )?(?:required|failed)|not (?:logged|signed) in|unauthenticated|unauthorized|invalid (?:api )?key|no (?:api )?key|missing credential/i.test(message)) {
+    return {
+      class: "sign_in",
+      message: `ACP sign-in is required. ${signInHint ?? "Sign in with the worker CLI."}`,
+      code, retryable: false,
+    };
   }
   return { class: fallback, message, code, retryable: false };
 }
@@ -215,12 +221,12 @@ export class AcpSession implements ProviderSession {
     const methodId = this.agent.cachedAuthMethod;
     if (!methodId) return { rpc, init, authenticated: false };
     if (!init.authMethods.some((method) => method.id === methodId)) {
-      throw classify(new Error("Cached authentication is unavailable"), "sign_in");
+      throw classify(new Error("Cached authentication is unavailable"), "sign_in", this.agent.signInHint);
     }
     try {
       await rpc.call("authenticate", { methodId }, timeout);
     } catch (error) {
-      throw classify(error, error instanceof RpcError ? "sign_in" : "provider");
+      throw classify(error, error instanceof RpcError ? "sign_in" : "provider", this.agent.signInHint);
     }
     return { rpc, init, authenticated: true };
   }
@@ -229,7 +235,7 @@ export class AcpSession implements ProviderSession {
     try {
       return (await this.connect(true)).authenticated ? "signed_in" : "unverified";
     } catch (error) {
-      return classify(error).class === "sign_in" ? "signed_out" : "unverified";
+      return classify(error, "provider", this.agent.signInHint).class === "sign_in" ? "signed_out" : "unverified";
     } finally {
       await this.close().catch(() => {});
     }
@@ -291,7 +297,7 @@ export class AcpSession implements ProviderSession {
       };
     } catch (error) {
       this.closeAfterFault();
-      throw classify(error);
+      throw classify(error, "provider", this.agent.signInHint);
     }
   }
 
@@ -350,7 +356,7 @@ export class AcpSession implements ProviderSession {
       }
     } catch (error) {
       status = "failed";
-      failure = classify(error);
+      failure = classify(error, "provider", this.agent.signInHint);
     }
     if (this.active !== turn) return;
     this.flushMessage(turn);

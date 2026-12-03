@@ -100,13 +100,15 @@ function extractExecuteOutput(
 
   const rawOut = asRecord(rawOutput);
   if (!rawOut) return result;
+  // OpenCode nests the exit status in rawOutput.metadata.
+  const metadata = asRecord(rawOut.metadata);
 
-  const rawExit = rawOut.exitCode ?? rawOut.exit_code;
+  const rawExit = rawOut.exitCode ?? rawOut.exit_code ?? metadata?.exit ?? metadata?.exitCode;
   if (typeof rawExit === "number" && Number.isSafeInteger(rawExit)) {
     result.exitCode = rawExit;
   }
 
-  const durationMs = extractDurationMs(rawOut);
+  const durationMs = extractDurationMs(rawOut) ?? extractDurationMs(metadata);
   if (durationMs !== undefined) result.durationMs = durationMs;
 
   if (isTest) {
