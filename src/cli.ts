@@ -16,7 +16,7 @@ import { Approvals, configPath, loadConfig, saveConfig, setField } from "./confi
 import type { Decision } from "./host/session.ts";
 import { AcpSession } from "./providers/acp.ts";
 import { checkClaudeAuthStatus, claudeConfigDirEnv, claudeEnvironment } from "./providers/claude-auth.ts";
-import { grokAcp, listWorkers, resolveWorker, type RetryOverrides } from "./workers.ts";
+import { grokAcp, listWorkers, opencodeAcp, resolveWorker, type RetryOverrides } from "./workers.ts";
 import { listPlaybooks, playbooksDir, removePlaybook } from "./playbooks.ts";
 import { Store, type Job } from "./store.ts";
 import { MAX_USAGE_TIMEOUT_MS, MIN_USAGE_TIMEOUT_MS, UsageSelectionError, chartOptions, renderUsageChart, usage } from "./usage/index.ts";
@@ -70,7 +70,7 @@ const USAGE = `rex-pack: delegate bounded tasks to other coding agents (Claude C
 
 Workers run on their CLI's own default model unless -m or a saved default picks one.
 Workers use automatic approval review where supported. Use --approvals ask to ask a person first.
-Grok uses ACP. Muse uses its native MSP, with approval requests shown in the worker pane.
+Grok and OpenCode use ACP. Muse uses its native MSP, with approval requests shown in the worker pane.
 Fields: model, effort, speed, approvals (auto or ask), transport, use (built-in a wrapper is a variant of), command, modelFlag, args (JSON array),
 usage (local), retry.usageLimits and retry.afterInterruption (true or false; default true).
 Run inside a Rex pane (REX_BLOCK set).
@@ -165,7 +165,7 @@ function sdkInstalled(): boolean {
 
 async function checkWorker(worker: ReturnType<typeof resolveWorker>, installed: boolean) {
   const provider = worker.adapter.name;
-  if (provider !== "claude" && provider !== "codex" && provider !== "grok" && provider !== "muse") return null;
+  if (provider !== "claude" && provider !== "codex" && provider !== "grok" && provider !== "opencode" && provider !== "muse") return null;
   const sdk = provider === "claude" ? { sdkInstalled: sdkInstalled() } : {};
   if (!installed) return { status: "not_installed", ...sdk };
   const claude = provider === "claude";
@@ -176,6 +176,16 @@ async function checkWorker(worker: ReturnType<typeof resolveWorker>, installed: 
       emit: () => {}, request: async () => ({ kind: "cancel" }), policyDecision: () => {},
     }, grokAcp);
     return { status: await probe.checkAuth() };
+  }
+  if (provider === "opencode") {
+    // OpenCode's ACP authenticate call succeeds even with no provider credentials, so a
+    // completed handshake is not proof of sign-in. Say so instead of overclaiming.
+    const workdir = tmpdir();
+    const probe = new AcpSession({ command, workdir, jobDir: workdir, model: null, effort: null, approvals: "auto" }, {
+      emit: () => {}, request: async () => ({ kind: "cancel" }), policyDecision: () => {},
+    }, opencodeAcp);
+    const status = await probe.checkAuth();
+    return { status: status === "signed_in" ? "unverified" : status, ...sdk };
   }
   const probe = spawnSync(command, claude ? ["auth", "status", "--json"] : provider === "muse" ? ["usage"] : ["login", "status"], {
     env: claude ? claudeEnvironment(claudeConfigDirEnv()) : process.env,
