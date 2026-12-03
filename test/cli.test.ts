@@ -314,6 +314,44 @@ test("a structured worker receives the brief text as its first turn", async (t) 
   assert.equal(splitRun(run.out).text, "Model: fake-model\n\n" + readFileSync(briefPath(job), "utf8"));
 });
 
+test("OpenCode refuses ask before opening a pane", async (t) => {
+  const f = fixture(t);
+  const workdir = join(f.root, "work");
+  f.ctx.config = { workers: { opencode: { transport: "structured", command: process.execPath } } };
+  const ask = await f.run(["run", "-w", "opencode", "-d", workdir, "-t", "task", "--approvals", "ask"]);
+  assert.equal(ask.code, 2);
+  assert.match(ask.err, /approvals ask|ask-first/i);
+  assert.equal(f.rex.opened.length, 0);
+});
+
+test("structured OpenCode needs no folder trust and gates project plugins", async (t) => {
+  const f = fixture(t, { turns: [{ model: "opencode-served", report: "opencode report" }] });
+  const workdir = join(f.root, "work");
+  f.ctx.config = { workers: { opencode: { transport: "structured", command: process.execPath } } };
+
+  // OpenCode has no folder-trust prompt, so a clean folder launches without --trust.
+  const run = await f.run(["run", "-w", "opencode", "-d", workdir, "-t", "task", "-m", "opencode/big-pickle", "-e", "high", "--timeout", "5s"]);
+  assert.equal(run.code, 0, `${run.out}\n${run.err}`);
+  const { job, text } = splitRun(run.out) as { job: { id: string; provider: string; effort: string; transport: string }; text: string };
+  assert.equal(job.provider, "opencode");
+  assert.equal(job.effort, "high");
+  assert.equal(job.transport, "host");
+  assert.match(text, /Model: opencode-served/);
+  const spec = JSON.parse(readFileSync(join(hostDirectory(f.ctx.stateDir, job.id), "spec.json"), "utf8"));
+  assert.equal(spec.provider, "opencode");
+  assert.equal(spec.model, "opencode/big-pickle");
+  assert.equal(spec.effort, "high");
+
+  // Project plugins run code, so they keep the hook gate.
+  writeFileSync(join(workdir, "opencode.json"), JSON.stringify({ plugin: ["./plugin.ts"] }));
+  const blocked = await f.run(["run", "-w", "opencode", "-d", workdir, "-t", "task", "--timeout", "5s"]);
+  assert.equal(blocked.code, 10, `${blocked.out}\n${blocked.err}`);
+  const blockedJob = JSON.parse(blocked.out.slice(0, blocked.out.indexOf("\n}\n") + 2));
+  assert.equal(blockedJob.status, "blocked");
+  assert.match(blockedJob.detail, /trust-hooks/);
+  assert.equal((await f.run(["run", "-w", "opencode", "-d", workdir, "-t", "task", "--trust-hooks", "--timeout", "5s"])).code, 0);
+});
+
 test("result closes a settled host pane unless --keep, and leaves a blocked job's pane alone", async (t) => {
   const f = fixture(t, { turns: [{ report: "first" }, { report: "next" }] });
   const { id } = JSON.parse((await f.start("launch")).out);
@@ -403,12 +441,20 @@ test("workers --check calls passive commands and suppresses account output", asy
   const codex = join(f.root, "codex");
   const claude = join(f.root, "claude");
   const muse = join(f.root, "muse");
+  const opencode = join(f.root, "opencode");
+  const missingOpencode = join(f.root, "missing-opencode");
   writeFileSync(codex, '#!/bin/sh\n[ "$*" = "login status" ] || exit 2\necho "person@example.test" >&2\n', { mode: 0o700 });
   writeFileSync(claude, '#!/bin/sh\n[ "$*" = "auth status --json" ] || exit 2\n' +
     '[ -z "${CLAUDE_CONFIG_DIR+x}" ] || exit 3\n' +
     `echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"pro","email":"person@example.test"}'\n`, { mode: 0o700 });
   writeFileSync(muse, '#!/bin/sh\n[ "$*" = "usage" ] || exit 2\necho "Window: 1% used"\n', { mode: 0o700 });
-  const config = { workers: { codex: { command: codex }, claude: { command: claude }, muse: { command: muse } } };
+  // Empty saved connections are inconclusive: ACP authenticate and a credential list do not prove
+  // that a provider will accept a turn, so OpenCode must not report signed_in.
+  writeFileSync(opencode, '#!/bin/sh\necho "[]"\n', { mode: 0o700 });
+  const config = { workers: {
+    codex: { command: codex }, claude: { command: claude }, muse: { command: muse },
+    opencode: { command: opencode }, "opencode-missing": { use: "opencode", command: missingOpencode },
+  } };
   const listed = await f.run(["workers"], config);
   assert.equal(listed.code, 0);
   assert.equal(JSON.parse(listed.out).some((worker: { check?: object }) => "check" in worker), false);
@@ -420,6 +466,8 @@ test("workers --check calls passive commands and suppresses account output", asy
   for (const name of ["claude", "codex", "muse"]) {
     assert.equal(workers.find((worker: { name: string }) => worker.name === name).check.status, "signed_in");
   }
+  assert.equal(workers.find((worker: { name: string }) => worker.name === "opencode").check.status, "unverified");
+  assert.equal(workers.find((worker: { name: string }) => worker.name === "opencode-missing").check.status, "not_installed");
 });
 
 test("wait and status settle a dead host after pane closure or an abandoned CLI shutdown", async (t) => {

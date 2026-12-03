@@ -516,3 +516,52 @@ test("mapAcpToolCall uses a generic move label instead of guessing endpoints fro
   });
   asLogTool(moveDone);
 });
+
+test("mapAcpToolCall reads OpenCode's nested rawOutput.metadata exit and duration fields", () => {
+  const ok = mapAcpToolCall({
+    toolCallId: "oc-metadata-exit",
+    title: "shell",
+    kind: "execute",
+    status: "completed",
+    rawInput: { command: "ls -la" },
+    rawOutput: { metadata: { exit: 0 } },
+  });
+  assert.equal(ok.kind, "run");
+  assert.equal(ok.summary, "ls");
+  assert.equal(ok.exitCode, 0);
+  assert.equal(ok.durationMs, undefined);
+  asLogTool(ok);
+
+  const failed = mapAcpToolCall({
+    toolCallId: "oc-metadata-failed",
+    kind: "execute",
+    status: "completed",
+    rawInput: { command: "false" },
+    rawOutput: { metadata: { exitCode: 2, durationMs: 12 } },
+  });
+  assert.equal(failed.exitCode, 2);
+  assert.equal(failed.durationMs, 12);
+  asLogTool(failed);
+
+  const alternate = mapAcpToolCall({
+    toolCallId: "oc-metadata-alternate",
+    kind: "execute",
+    status: "completed",
+    rawInput: { command: "ls" },
+    rawOutput: { metadata: { exit: 0, duration_ms: 34 } },
+  });
+  assert.equal(alternate.exitCode, 0);
+  assert.equal(alternate.durationMs, 34);
+  asLogTool(alternate);
+
+  const invalid = mapAcpToolCall({
+    toolCallId: "oc-metadata-invalid",
+    kind: "execute",
+    status: "completed",
+    rawInput: { command: "ls" },
+    rawOutput: { metadata: { exit: 9007199254740992, durationMs: -1 } },
+  });
+  assert.equal(invalid.exitCode, undefined);
+  assert.equal(invalid.durationMs, undefined);
+  asLogTool(invalid);
+});

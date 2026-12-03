@@ -154,8 +154,8 @@ test("pane workers (agy, pi) are held with manual guidance, never resumed", () =
   assert.equal(evaluate({ job: job({ provider: "agy", transport: "pane", status: "done" }), events: [] }).action, "none");
 });
 
-test("structured providers without resume support (grok, muse) are held", () => {
-  for (const provider of ["grok", "muse"]) {
+test("structured providers without resume support (grok, opencode, muse) are held", () => {
+  for (const provider of ["grok", "opencode", "muse"]) {
     const decision = evaluate({ job: job({ provider }) });
     assert.equal(decision.action, "hold", provider);
     if (decision.action === "hold") assert.match(decision.reason, new RegExp(`${provider} can't be resumed automatically`));

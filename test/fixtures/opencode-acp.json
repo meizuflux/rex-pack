@@ -1,0 +1,89 @@
+{
+  "initialize": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+      "loadSession": true,
+      "sessionCapabilities": {
+        "additionalDirectories": {},
+        "close": {},
+        "resume": {}
+      }
+    },
+    "authMethods": [
+      {
+        "id": "opencode-login",
+        "name": "Login with opencode",
+        "description": "Run `opencode auth login` in the terminal"
+      }
+    ],
+    "agentInfo": {
+      "name": "OpenCode",
+      "version": "2.4.3"
+    }
+  },
+  "session": {
+    "sessionId": "ses_opencode_fixture",
+    "configOptions": [
+      {
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "deepseek/deepseek-v4-pro",
+        "options": [
+          {
+            "value": "deepseek/deepseek-v4-pro",
+            "name": "DeepSeek V4 Pro"
+          },
+          {
+            "value": "deepseek/deepseek-v4.1-flash",
+            "name": "DeepSeek V4.1 Flash"
+          }
+        ]
+      },
+      {
+        "id": "effort",
+        "name": "Effort",
+        "description": "Available effort levels for this model",
+        "category": "thought_level",
+        "type": "select",
+        "currentValue": "high",
+        "options": [
+          {
+            "value": "default",
+            "name": "Default"
+          },
+          {
+            "value": "low",
+            "name": "Low"
+          },
+          {
+            "value": "medium",
+            "name": "Medium"
+          },
+          {
+            "value": "high",
+            "name": "High"
+          }
+        ]
+      },
+      {
+        "id": "mode",
+        "name": "Session Mode",
+        "category": "mode",
+        "type": "select",
+        "currentValue": "build",
+        "options": [
+          {
+            "value": "build",
+            "name": "Build"
+          },
+          {
+            "value": "plan",
+            "name": "Plan"
+          }
+        ]
+      }
+    ]
+  }
+}

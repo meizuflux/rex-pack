@@ -59,7 +59,7 @@ test("nextBackoffDelay stops once the delay would pass the 10-minute budget", ()
 
 test("supportsAutoRetry is on for Claude, Codex, and the fake provider only", () => {
   for (const provider of ["claude", "codex", "fake"]) assert.equal(supportsAutoRetry(provider), true, provider);
-  for (const provider of ["grok", "muse", "pi", "agy", "", "Claude"]) assert.equal(supportsAutoRetry(provider), false, provider);
+  for (const provider of ["grok", "opencode", "muse", "pi", "agy", "", "Claude"]) assert.equal(supportsAutoRetry(provider), false, provider);
 });
 
 test("isRetryableTransient takes only retryable overload and transport failures", () => {

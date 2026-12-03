@@ -147,6 +147,43 @@ test("muse: rex-pack trusts the worktree the parent agent is working in, when Mu
   assert.equal(recordsFolderTrust("muse", home, root, null, parent), false);
 });
 
+test("opencode: project plugins and tool directories need hook trust; ordinary config does not", (t) => {
+  const { main, home } = repo(t);
+  assert.equal(hasProjectHooks("opencode", main, home), false);
+  mkdirSync(join(main, ".opencode", "plugins"), { recursive: true });
+  assert.equal(hasProjectHooks("opencode", main, home), true);
+  rmSync(join(main, ".opencode"), { recursive: true, force: true });
+  writeFileSync(join(main, "opencode.json"), JSON.stringify({ permission: { edit: "ask" } }));
+  assert.equal(hasProjectHooks("opencode", main, home), false);
+  writeFileSync(join(main, "opencode.json"), JSON.stringify({ plugins: ["opencode-example"] }));
+  assert.equal(hasProjectHooks("opencode", main, home), true);
+  rmSync(join(main, "opencode.json"));
+  mkdirSync(join(main, ".opencode"), { recursive: true });
+  writeFileSync(join(main, ".opencode", "opencode.jsonc"), '{\n  // local plugin\n  "plugin": ["./plugins/local"]\n}\n');
+  assert.equal(hasProjectHooks("opencode", main, home), true);
+});
+
+test("opencode: a harmless triple quote does not hide a project plugin list", (t) => {
+  const { main, home } = repo(t);
+  writeFileSync(join(main, "opencode.json"), JSON.stringify({ note: "'''", plugin: ["./harmless"] }));
+  assert.equal(hasProjectHooks("opencode", main, home), true);
+});
+
+test("opencode: an inline JSONC block comment before a project plugin key is detected", (t) => {
+  const { main, home } = repo(t);
+  mkdirSync(join(main, ".opencode"), { recursive: true });
+  writeFileSync(join(main, ".opencode", "opencode.jsonc"), '{"note":1,/* harmless */"plugin":["./harmless"]}');
+  assert.equal(hasProjectHooks("opencode", main, home), true);
+});
+
+test("opencode: a nested folder sees the ancestor .opencode plugin list up to .git", (t) => {
+  const { main, home } = repo(t);
+  mkdirSync(join(main, ".opencode"), { recursive: true });
+  writeFileSync(join(main, ".opencode", "opencode.jsonc"), '{"plugin":["./harmless"]}');
+  mkdirSync(join(main, "src", "deep"), { recursive: true });
+  assert.equal(hasProjectHooks("opencode", join(main, "src", "deep"), home), true);
+});
+
 test("codex hooks: a worktree sees the main checkout's hooks, which Codex loads for it", (t) => {
   const { main, beside, home } = repo(t);
   assert.equal(hasProjectHooks("codex", join(beside, "src"), home), false);
