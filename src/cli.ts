@@ -16,7 +16,7 @@ import { Approvals, configPath, loadConfig, saveConfig, setField } from "./confi
 import type { Decision } from "./host/session.ts";
 import { AcpSession } from "./providers/acp.ts";
 import { checkClaudeAuthStatus, claudeConfigDirEnv, claudeEnvironment } from "./providers/claude-auth.ts";
-import { grokAcp, listWorkers, opencodeAcp, resolveWorker, type RetryOverrides } from "./workers.ts";
+import { grokAcp, listWorkers, resolveWorker, type RetryOverrides } from "./workers.ts";
 import { listPlaybooks, playbooksDir, removePlaybook } from "./playbooks.ts";
 import { Store, type Job } from "./store.ts";
 import { MAX_USAGE_TIMEOUT_MS, MIN_USAGE_TIMEOUT_MS, UsageSelectionError, chartOptions, renderUsageChart, usage } from "./usage/index.ts";
@@ -178,14 +178,9 @@ async function checkWorker(worker: ReturnType<typeof resolveWorker>, installed: 
     return { status: await probe.checkAuth() };
   }
   if (provider === "opencode") {
-    // OpenCode's ACP authenticate call succeeds even with no provider credentials, so a
-    // completed handshake is not proof of sign-in. Say so instead of overclaiming.
-    const workdir = tmpdir();
-    const probe = new AcpSession({ command, workdir, jobDir: workdir, model: null, effort: null, approvals: "auto" }, {
-      emit: () => {}, request: async () => ({ kind: "cancel" }), policyDecision: () => {},
-    }, opencodeAcp);
-    const status = await probe.checkAuth();
-    return { status: status === "signed_in" ? "unverified" : status, ...sdk };
+    // Neither ACP authenticate nor a saved connection proves the provider will accept a turn,
+    // so an installed OpenCode is always an inconclusive reading. Probing would only claim more.
+    return { status: "unverified", ...sdk };
   }
   const probe = spawnSync(command, claude ? ["auth", "status", "--json"] : provider === "muse" ? ["usage"] : ["login", "status"], {
     env: claude ? claudeEnvironment(claudeConfigDirEnv()) : process.env,

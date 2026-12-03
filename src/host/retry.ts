@@ -36,7 +36,7 @@ export function deterministicContinuationId(
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
-/** Providers whose runtimes support in-host wait and retry in this pass. Grok, Muse, Pi, and agy are held for inspection. */
+/** Providers whose runtimes support in-host wait and retry in this pass. Grok, OpenCode, Muse, Pi, and agy are held for inspection. */
 export function supportsAutoRetry(provider: string): boolean {
   return provider === "claude" || provider === "codex" || provider === "fake";
 }

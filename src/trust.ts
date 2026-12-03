@@ -205,8 +205,9 @@ function withoutJsoncComments(text: string): string {
 }
 
 /** A config file that loads project plugins: OpenCode's code-bearing project settings. */
-function opencodeConfigLoadsPlugins(directory: string): boolean {
+function opencodeConfigLoadsPlugins(directory: string, configHome: string): boolean {
   for (const base of [directory, join(directory, ".opencode")]) {
+    if (base === configHome) continue;
     for (const name of ["opencode.json", "opencode.jsonc"]) {
       const config = optionalFile(join(base, name));
       if (config === undefined) continue;
@@ -231,7 +232,7 @@ export function hasProjectHooks(provider: HostSpec["provider"], workdir: string,
         const directory = join(layer, ".opencode");
         if (directory !== configHome && ["plugins", "plugin", "tool", "tools"].some((name) =>
           lstatSync(join(directory, name), { throwIfNoEntry: false }))) return true;
-        if (opencodeConfigLoadsPlugins(layer)) return true;
+        if (opencodeConfigLoadsPlugins(layer, configHome)) return true;
         if (layer === dirname(layer) || lstatSync(join(layer, ".git"), { throwIfNoEntry: false })) return false;
         continue;
       }

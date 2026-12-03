@@ -236,6 +236,7 @@ function providerLabel(provider: string): string {
   if (clean === "codex") return "Codex";
   if (clean === "claude") return "Claude";
   if (clean === "grok") return "Grok";
+  if (clean === "opencode") return "OpenCode";
   if (clean === "muse") return "Muse";
   return clean.length > 0 ? clean[0]!.toUpperCase() + clean.slice(1) : "Provider";
 }

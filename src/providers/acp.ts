@@ -32,8 +32,8 @@ const initialization = z.object({
   protocolVersion: z.number(),
   authMethods: z.array(z.object({ id })).default([]),
   agentCapabilities: z.object({
-    sessionCapabilities: z.object({ additionalDirectories: z.object({}).optional() }).optional(),
-  }).optional(),
+    sessionCapabilities: z.object({ additionalDirectories: z.object({}).nullish() }).nullish(),
+  }).nullish(),
 });
 const selectValue = z.object({ value: id });
 const selectOption = z.object({
@@ -245,7 +245,7 @@ export class AcpSession implements ProviderSession {
     try {
       const { rpc, init } = await this.connect();
       const addJobDirectory = this.agent.addJobDirectory
-        && init.agentCapabilities?.sessionCapabilities?.additionalDirectories !== undefined;
+        && init.agentCapabilities?.sessionCapabilities?.additionalDirectories != null;
       const ready = checked(newSession, await rpc.call("session/new", {
         cwd: this.spec.workdir, mcpServers: [],
         ...(addJobDirectory ? { additionalDirectories: [this.spec.jobDir] } : {}),

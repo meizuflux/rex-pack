@@ -122,7 +122,7 @@ function newId(ctx: Ctx, provider: string): string {
 }
 
 export interface LaunchOptions {
-  /** Worker name: a built-in (claude, codex, agy, grok, muse) or one from the config file. */
+  /** Worker name: a built-in (claude, codex, agy, grok, opencode, muse) or one from the config file. */
   worker: string;
   task: string;
   workdir: string;
